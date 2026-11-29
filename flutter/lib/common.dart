@@ -3429,6 +3429,10 @@ openMonitorInTheSameTab(int i, FFI ffi, PeerInfo pi,
     {bool updateCursorPos = true, bool recordSelection = true}) {
   if (recordSelection) {
     ffi.ffiModel.lastUserDisplay = i;
+    if (isIOS && ffi.connType == ConnType.defaultConn) {
+      bind.sessionSetFlutterOption(
+          sessionId: ffi.sessionId, k: kIosRemoteDisplay, v: i.toString());
+    }
     ffi.ffiModel.cancelPendingRestoreTimer();
     ffi.ffiModel.pendingMonitorRestore = null;
   }

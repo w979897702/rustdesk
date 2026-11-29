@@ -93,6 +93,24 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
   bool _showGestureHelp = false;
   String _value = '';
   Orientation? _currentOrientation;
+  static const _orientationKey = 'ios-remote-orientation';
+  Orientation? _preferredOrientation;
+  Orientation? _sessionOrientation;
+
+  void _applyOrientation(Orientation orientation) {
+    _preferredOrientation = orientation;
+    SystemChrome.setPreferredOrientations(orientation == Orientation.landscape
+        ? [DeviceOrientation.landscapeLeft, DeviceOrientation.landscapeRight]
+        : [DeviceOrientation.portraitUp]);
+  }
+
+  void _rotateSession() {
+    final next = MediaQuery.orientationOf(context) == Orientation.portrait
+        ? Orientation.landscape
+        : Orientation.portrait;
+    _applyOrientation(next);
+    bind.setLocalFlutterOption(k: _orientationKey, v: next.name);
+  }
   final _uniqueKey = UniqueKey();
   Timer? _iosKeyboardWorkaroundTimer;
 
@@ -122,6 +140,12 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
   @override
   void initState() {
     super.initState();
+    if (isIOS) {
+      final saved = bind.getLocalFlutterOption(k: _orientationKey);
+      for (final orientation in Orientation.values) {
+        if (orientation.name == saved) _applyOrientation(orientation);
+      }
+    }
     gFFI.ffiModel.updateEventListener(sessionId, widget.id);
     gFFI.start(
       widget.id,
@@ -185,7 +209,20 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
   }
 
   @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (isIOS) _sessionOrientation = MediaQuery.orientationOf(context);
+  }
+
+  @override
   Future<void> dispose() async {
+    if (isIOS) {
+      if (_preferredOrientation == null && _sessionOrientation != null) {
+        bind.setLocalFlutterOption(
+            k: _orientationKey, v: _sessionOrientation!.name);
+      }
+      SystemChrome.setPreferredOrientations([]);
+    }
     HardwareKeyboard.instance.removeHandler(_handleLocalKeyEvent);
     WidgetsBinding.instance.removeObserver(this);
     // Close the session up-front. `gFFI.close()` below only calls `sessionClose`
@@ -625,7 +662,8 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
                       icon: Icon(Icons.tv),
                       onPressed: () {
                         setState(() => _showEdit = false);
-                        showOptions(context, widget.id, gFFI.dialogManager);
+                        showOptions(context, widget.id, gFFI.dialogManager,
+                            rotateSession: isIOS ? _rotateSession : null);
                       },
                     )
                   ] +
@@ -1279,12 +1317,23 @@ class CursorPaint extends StatelessWidget {
 }
 
 void showOptions(
-    BuildContext context, String id, OverlayDialogManager dialogManager) async {
+    BuildContext context, String id, OverlayDialogManager dialogManager,
+    {VoidCallback? rotateSession}) async {
   var displays = <Widget>[];
   final pi = gFFI.ffiModel.pi;
   final image = gFFI.ffiModel.getConnectionImageText();
   if (image != null) {
     displays.add(Padding(padding: const EdgeInsets.only(top: 8), child: image));
+  }
+  if (rotateSession != null) {
+    displays.add(IconButton(
+      icon: const Icon(Icons.screen_rotation),
+      tooltip: translate('Rotate screen'),
+      onPressed: () {
+        dialogManager.dismissAll();
+        rotateSession();
+      },
+    ));
   }
   final privacyModeState = PrivacyModeState.find(id);
   if (pi.displays.length > 1 &&

@@ -14,6 +14,7 @@ const int kInvalidWindowId = -1;
 const int kMainWindowId = 0;
 
 const kAllDisplayValue = -1;
+const kIosRemoteDisplay = 'ios-remote-display';
 
 const kKeyLegacyMode = 'legacy';
 const kKeyMapMode = 'map';

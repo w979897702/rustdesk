@@ -1435,6 +1435,14 @@ class FfiModel with ChangeNotifier {
       // After reconnecting, restore the last selected monitor once the canvas is ready.
       // Switching earlier can offset the view if the monitor sizes differ.
       // New monitor windows keep their selection in currentDisplay.
+      if (isIOS &&
+          !isCache &&
+          connType == ConnType.defaultConn &&
+          lastUserDisplay == null) {
+        final saved = await bind.sessionGetFlutterOption(
+            sessionId: sessionId, k: kIosRemoteDisplay);
+        lastUserDisplay ??= int.tryParse(saved ?? '');
+      }
       final last = lastUserDisplay ?? _pi.currentDisplay;
       pendingMonitorRestore = (!isCache &&
               last != currentDisplay &&
