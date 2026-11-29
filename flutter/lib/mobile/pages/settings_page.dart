@@ -1125,6 +1125,16 @@ class _SettingsState extends State<SettingsPage> with WidgetsBindingObserver {
       title: Text(translate("Display Settings")),
       tiles: [
         SettingsTile.switchTile(
+          title: Text(translate('Show privacy screen on Mac when disconnecting')),
+          initialValue:
+              bind.getLocalFlutterOption(k: kPrivacyCurtainOnClose) == 'Y',
+          onToggle: (value) async {
+            await bind.setLocalFlutterOption(
+                k: kPrivacyCurtainOnClose, v: value ? 'Y' : '');
+            if (mounted) setState(() {});
+          },
+        ),
+        SettingsTile.switchTile(
           title: Text(translate('Start remote screen saver when disconnecting')),
           initialValue:
               bind.getLocalFlutterOption(k: kStartScreenSaverOnClose) == 'Y',

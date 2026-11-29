@@ -832,5 +832,7 @@ pub static ref T: std::collections::HashMap<&'static str, &'static str> =
         ("login-wayland-drm-tip", "Untuk mengakses layar login Wayland, coba tangkapan layar DRM atau ubah ke X11."),
         ("Rotate screen", "Putar layar"),
         ("Start remote screen saver when disconnecting", ""),
+        ("Show privacy screen on Mac when disconnecting", ""),
+        ("Dismiss privacy screen", ""),
     ].iter().cloned().collect();
 }

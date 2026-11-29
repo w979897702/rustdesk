@@ -832,5 +832,7 @@ pub static ref T: std::collections::HashMap<&'static str, &'static str> =
         ("login-wayland-drm-tip", "如需访问 Wayland 登录界面，请尝试 DRM 捕获屏幕，或将其切换到 X11。"),
         ("Rotate screen", "旋转屏幕"),
         ("Start remote screen saver when disconnecting", "断开连接时启动远程电脑的屏保"),
+        ("Show privacy screen on Mac when disconnecting", "断开连接时在 Mac 上显示隐私画面"),
+        ("Dismiss privacy screen", "解开隐私画面"),
     ].iter().cloned().collect();
 }

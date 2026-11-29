@@ -18,6 +18,15 @@ class AppDelegate: FlutterAppDelegate {
     }
     
     override func applicationDidFinishLaunching(_ aNotification: Notification) {
+        if PrivacyCurtain.requested {
+            NSApp.windows.forEach { $0.orderOut(nil) }
+            PrivacyCurtain.shared.show()
+            return
+        }
+        let item = NSMenuItem(title: "设置隐私密码…",
+            action: #selector(PrivacyCurtain.configurePassword), keyEquivalent: "")
+        item.target = PrivacyCurtain.shared
+        NSApp.mainMenu?.items.first?.submenu?.insertItem(item, at: 1)
         launched = true;
         NSApplication.shared.activate(ignoringOtherApps: true);
     }

@@ -870,6 +870,43 @@ pub fn run_as_user(arg: Vec<&str>) -> ResultType<Option<std::process::Child>> {
     Ok(Some(task))
 }
 
+#[cfg(feature = "flutter")]
+static PRIVACY_CURTAIN: hbb_common::tokio::sync::Mutex<Option<hbb_common::tokio::process::Child>> =
+    hbb_common::tokio::sync::Mutex::const_new(None);
+
+#[cfg(feature = "flutter")]
+pub async fn show_privacy_curtain() -> ResultType<()> {
+    use hbb_common::tokio::{io::AsyncReadExt, process::Command, time::timeout};
+    let mut process = PRIVACY_CURTAIN.lock().await;
+    if let Some(child) = process.as_mut() {
+        if child.try_wait()?.is_none() {
+            return Ok(());
+        }
+    }
+    let mut child = Command::new(std::env::current_exe()?)
+        .arg("--privacy-curtain")
+        .stdout(std::process::Stdio::piped())
+        .spawn()?;
+    let mut output = child.stdout.take().ok_or_else(|| anyhow!("缺少隐私画面就绪通道"))?;
+    *process = Some(child);
+    let mut ready = [0; 1];
+    timeout(std::time::Duration::from_secs(5), output.read_exact(&mut ready)).await??;
+    if ready != [1] { bail!("隐私画面未就绪"); }
+    Ok(())
+}
+
+#[cfg(feature = "flutter")]
+pub async fn dismiss_privacy_curtain() -> ResultType<()> {
+    let mut process = PRIVACY_CURTAIN.lock().await;
+    if let Some(child) = process.as_mut() {
+        if child.try_wait()?.is_none() {
+            child.kill().await?;
+        }
+    }
+    *process = None;
+    Ok(())
+}
+
 pub async fn start_screen_saver() -> ResultType<()> {
     let output = hbb_common::tokio::process::Command::new("/usr/bin/open")
         .arg("/System/Library/CoreServices/ScreenSaverEngine.app")

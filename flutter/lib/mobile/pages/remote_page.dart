@@ -1400,20 +1400,26 @@ void showOptions(
             onChanged: (value) => gFFI.canvasModel.setLocked(value == true)));
   }
 
-  if (isMobile && pi.platformAdditions[kStartScreenSaverOnClose] == true) {
+  final hasCurtain = pi.platformAdditions[kPrivacyCurtainOnClose] == true;
+  final closeOption = hasCurtain ? kPrivacyCurtainOnClose : kStartScreenSaverOnClose;
+  if (isMobile && (hasCurtain || pi.platformAdditions[kStartScreenSaverOnClose] == true)) {
     final sessionId = gFFI.sessionId;
     final enabled = await bind.sessionGetFlutterOption(
-        sessionId: sessionId, k: kStartScreenSaverOnClose);
+        sessionId: sessionId, k: closeOption);
     displayToggles.add(TToggleMenu(
-      child: Text(translate('Start remote screen saver when disconnecting')),
+      child: Text(translate(hasCurtain ? 'Show privacy screen on Mac when disconnecting' : 'Start remote screen saver when disconnecting')),
       value: (enabled == null || enabled.isEmpty)
-          ? bind.getLocalFlutterOption(k: kStartScreenSaverOnClose) == 'Y'
+          ? bind.getLocalFlutterOption(k: closeOption) == 'Y'
           : enabled == 'Y',
       onChanged: gFFI.ffiModel.keyboard && !gFFI.ffiModel.viewOnly
-          ? (value) => bind.sessionSetFlutterOption(
-              sessionId: sessionId,
-              k: kStartScreenSaverOnClose,
-              v: value == true ? 'Y' : 'N')
+          ? (value) async {
+              if (hasCurtain) {
+                bind.sessionTogglePrivacyMode(sessionId: sessionId,
+                    implKey: kPrivacyCurtainOnClose, on: value == true);
+              }
+              await bind.sessionSetFlutterOption(sessionId: sessionId,
+                  k: closeOption, v: value == true ? 'Y' : 'N');
+            }
           : null,
     ));
   }
@@ -1513,6 +1519,15 @@ void showOptions(
       ...cursorTogglesList,
       if (cursorToggles.isNotEmpty) const Divider(color: MyTheme.border),
       ...displayTogglesList,
+      if (hasCurtain && gFFI.ffiModel.keyboard && !gFFI.ffiModel.viewOnly)
+        ListTile(
+          title: Text(translate('Dismiss privacy screen')),
+          onTap: () {
+            bind.sessionTogglePrivacyMode(sessionId: gFFI.sessionId,
+                implKey: 'dismiss-privacy-curtain', on: false);
+            close();
+          },
+        ),
     ];
 
     Widget privacyModeWidget = Offstage();

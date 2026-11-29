@@ -56,6 +56,7 @@ class MainFlutterWindow: NSWindow {
     }
 
     override func awakeFromNib() {
+        if PrivacyCurtain.requested { super.awakeFromNib(); return }
         rustdesk_core_main();
         _ = MainFlutterWindow.fullscreenObserver
         let flutterViewController = FlutterViewController.init()

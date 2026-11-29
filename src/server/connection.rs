@@ -394,6 +394,8 @@ pub struct Connection {
     control_permissions: Option<ControlPermissions>,
     last_test_delay: Option<Instant>,
     network_delay: u32,
+    #[cfg(all(target_os = "macos", feature = "flutter"))]
+    curtain_on_close: bool,
     lock_after_session_end: bool,
     show_remote_cursor: bool,
     // by peer
@@ -611,6 +613,8 @@ impl Connection {
             control_permissions,
             last_test_delay: None,
             network_delay: 0,
+            #[cfg(all(target_os = "macos", feature = "flutter"))]
+            curtain_on_close: false,
             lock_after_session_end: false,
             show_remote_cursor: false,
             follow_remote_cursor: false,
@@ -2065,6 +2069,8 @@ impl Connection {
 
         #[cfg(any(target_os = "macos", windows))]
         platform_additions.insert(keys::OPTION_START_SCREENSAVER_ON_CLOSE.into(), json!(true));
+        #[cfg(all(target_os = "macos", feature = "flutter"))]
+        platform_additions.insert(keys::OPTION_PRIVACY_CURTAIN.into(), json!(true));
 
         #[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
         if !platform_additions.is_empty() {
@@ -2955,7 +2961,11 @@ impl Connection {
                 self.on_close("Peer close", true).await;
                 raii::AuthedConnID::check_remove_session(self.inner.id(), self.session_key());
                 #[cfg(any(target_os = "macos", windows))]
-                if s == keys::OPTION_START_SCREENSAVER_ON_CLOSE
+                let use_saver = s == keys::OPTION_START_SCREENSAVER_ON_CLOSE;
+                #[cfg(all(target_os = "macos", feature = "flutter"))]
+                let use_saver = use_saver && !self.curtain_on_close;
+                #[cfg(any(target_os = "macos", windows))]
+                if use_saver
                     && self.should_start_screensaver_on_peer_close()
                 {
                     if let Err(err) = crate::platform::start_screen_saver().await {
@@ -4899,6 +4909,20 @@ impl Connection {
     }
 
     async fn toggle_privacy_mode(&mut self, t: TogglePrivacyMode) {
+        #[cfg(all(target_os = "macos", feature = "flutter"))]
+        if t.impl_key == keys::OPTION_PRIVACY_CURTAIN {
+            self.curtain_on_close = t.on && self.is_authed_remote_conn() && self.peer_keyboard_enabled();
+            return;
+        }
+        #[cfg(all(target_os = "macos", feature = "flutter"))]
+        if t.impl_key == "dismiss-privacy-curtain" {
+            if !t.on && self.is_authed_remote_conn() && self.peer_keyboard_enabled() {
+                if let Err(e) = crate::platform::dismiss_privacy_curtain().await {
+                    log::warn!("退出隐私画面失败: {e}");
+                }
+            }
+            return;
+        }
         if t.on {
             self.turn_on_privacy(t.impl_key).await;
         } else {
@@ -5457,6 +5481,12 @@ impl Connection {
             return;
         }
         self.closed = true;
+        #[cfg(all(target_os = "macos", feature = "flutter"))]
+        if self.curtain_on_close && self.should_start_screensaver_on_peer_close() {
+            if let Err(e) = crate::platform::show_privacy_curtain().await {
+                log::warn!("打开隐私画面失败: {e}");
+            }
+        }
         #[cfg(windows)]
         self.privacy_preparation.take();
         // If voice A,B -> C, and A,B has voice call

@@ -1492,6 +1492,18 @@ class FfiModel with ChangeNotifier {
       }
     }
 
+    if (!isCache && isMobile && connType == ConnType.defaultConn &&
+        _pi.platformAdditions[kPrivacyCurtainOnClose] == true) {
+      final setting = await bind.sessionGetFlutterOption(
+          sessionId: sessionId, k: kPrivacyCurtainOnClose);
+      final enabled = (setting == null || setting.isEmpty)
+          ? bind.getLocalFlutterOption(k: kPrivacyCurtainOnClose) == 'Y'
+          : setting == 'Y';
+      if (enabled) {
+        bind.sessionTogglePrivacyMode(sessionId: sessionId,
+            implKey: kPrivacyCurtainOnClose, on: true);
+      }
+    }
     _pi.isSet.value = true;
     stateGlobal.resetLastResolutionGroupValues(peerId);
 
