@@ -113,6 +113,8 @@ struct ParsedPeerInfo {
     idd_impl: String,
     support_view_camera: bool,
     support_terminal: bool,
+    #[cfg(any(target_os = "ios", target_os = "android"))]
+    supports_screen_saver: bool,
 }
 
 impl ParsedPeerInfo {
@@ -756,6 +758,16 @@ impl<T: InvokeUiSession> Remote<T> {
 
     async fn handle_msg_from_ui(&mut self, data: Data, peer: &mut Stream) -> bool {
         match data {
+            #[cfg(any(target_os = "ios", target_os = "android"))]
+            Data::CloseWithScreenSaver => {
+                let reason = if self.peer_info.supports_screen_saver {
+                    keys::OPTION_START_SCREENSAVER_ON_CLOSE
+                } else {
+                    ""
+                };
+                self.send_close_reason(peer, reason).await;
+                return false;
+            }
             Data::Close => {
                 self.send_close_reason(peer, "").await;
                 return false;
@@ -2603,6 +2615,12 @@ impl<T: InvokeUiSession> Remote<T> {
         if let Ok(platform_additions) =
             serde_json::from_str::<HashMap<String, serde_json::Value>>(&pi.platform_additions)
         {
+            #[cfg(any(target_os = "ios", target_os = "android"))]
+            {
+                self.peer_info.supports_screen_saver = platform_additions
+                    .get(keys::OPTION_START_SCREENSAVER_ON_CLOSE)
+                    .and_then(|v| v.as_bool()) == Some(true);
+            }
             self.peer_info.is_installed = platform_additions
                 .get("is_installed")
                 .map(|v| v.as_bool())

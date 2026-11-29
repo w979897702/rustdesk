@@ -831,5 +831,6 @@ pub static ref T: std::collections::HashMap<&'static str, &'static str> =
         ("wayland-drm-tip", "Wayland で無人アクセスを行うには DRM 画面キャプチャを試し、動作しない場合は X11 を使用してください。"),
         ("login-wayland-drm-tip", "Wayland のログイン画面にアクセスするには、DRM 画面キャプチャを試すか X11 に切り替えてください。"),
         ("Rotate screen", "画面を回転"),
+        ("Start remote screen saver when disconnecting", "切断時にリモート端末のスクリーンセーバーを起動する"),
     ].iter().cloned().collect();
 }

@@ -870,6 +870,21 @@ pub fn run_as_user(arg: Vec<&str>) -> ResultType<Option<std::process::Child>> {
     Ok(Some(task))
 }
 
+pub async fn start_screen_saver() -> ResultType<()> {
+    let output = hbb_common::tokio::process::Command::new("/usr/bin/open")
+        .arg("/System/Library/CoreServices/ScreenSaverEngine.app")
+        .output()
+        .await?;
+    if !output.status.success() {
+        bail!(
+            "open ({}): {}",
+            output.status,
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+    Ok(())
+}
+
 pub fn lock_screen() {
     std::process::Command::new(
         "/System/Library/CoreServices/Menu Extras/User.menu/Contents/Resources/CGSession",

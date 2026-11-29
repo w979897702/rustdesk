@@ -831,5 +831,6 @@ pub static ref T: std::collections::HashMap<&'static str, &'static str> =
         ("wayland-drm-tip", "Pour un accès non assisté sous Wayland, essayez la capture d’écran DRM, ou utilisez X11 si elle ne fonctionne pas."),
         ("login-wayland-drm-tip", "Pour accéder à l’écran de connexion Wayland, essayez la capture d’écran DRM ou passez-le sous X11."),
         ("Rotate screen", "Faire pivoter l’écran"),
+        ("Start remote screen saver when disconnecting", "Activer l’économiseur d’écran de l’ordinateur distant à la déconnexion"),
     ].iter().cloned().collect();
 }

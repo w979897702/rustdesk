@@ -1124,6 +1124,16 @@ class _SettingsState extends State<SettingsPage> with WidgetsBindingObserver {
     return SettingsSection(
       title: Text(translate("Display Settings")),
       tiles: [
+        SettingsTile.switchTile(
+          title: Text(translate('Start remote screen saver when disconnecting')),
+          initialValue:
+              bind.getLocalFlutterOption(k: kStartScreenSaverOnClose) == 'Y',
+          onToggle: (value) async {
+            await bind.setLocalFlutterOption(
+                k: kStartScreenSaverOnClose, v: value ? 'Y' : '');
+            if (mounted) setState(() {});
+          },
+        ),
         SettingsTile(
             title: Text(translate('Display Settings')),
             leading: Icon(Icons.desktop_windows_outlined),

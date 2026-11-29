@@ -15,6 +15,7 @@ const int kMainWindowId = 0;
 
 const kAllDisplayValue = -1;
 const kIosRemoteDisplay = 'ios-remote-display';
+const kStartScreenSaverOnClose = 'start-screensaver-on-close';
 
 const kKeyLegacyMode = 'legacy';
 const kKeyMapMode = 'map';

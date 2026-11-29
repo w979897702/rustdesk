@@ -1326,6 +1326,14 @@ pub fn is_root() -> bool {
     unsafe { is_local_system() == TRUE }
 }
 
+pub async fn start_screen_saver() -> ResultType<()> {
+    // 桌面窗口交给系统处理当前交互用户配置的屏保。
+    if unsafe { PostMessageW(GetDesktopWindow(), WM_SYSCOMMAND, SC_SCREENSAVE as _, 0) } == 0 {
+        return Err(std::io::Error::last_os_error().into());
+    }
+    Ok(())
+}
+
 pub fn lock_screen() {
     extern "system" {
         pub fn LockWorkStation() -> BOOL;

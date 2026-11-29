@@ -2063,6 +2063,9 @@ impl Connection {
             platform_additions.insert("support_view_camera".into(), json!(true));
         }
 
+        #[cfg(any(target_os = "macos", windows))]
+        platform_additions.insert(keys::OPTION_START_SCREENSAVER_ON_CLOSE.into(), json!(true));
+
         #[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
         if !platform_additions.is_empty() {
             pi.platform_additions = serde_json::to_string(&platform_additions).unwrap_or("".into());
@@ -2951,6 +2954,14 @@ impl Connection {
                 log::info!("receive close reason: {}", s);
                 self.on_close("Peer close", true).await;
                 raii::AuthedConnID::check_remove_session(self.inner.id(), self.session_key());
+                #[cfg(any(target_os = "macos", windows))]
+                if s == keys::OPTION_START_SCREENSAVER_ON_CLOSE
+                    && self.should_start_screensaver_on_peer_close()
+                {
+                    if let Err(err) = crate::platform::start_screen_saver().await {
+                        log::warn!("启动屏保失败: {err}");
+                    }
+                }
                 return false;
             }
         }
@@ -5951,6 +5962,17 @@ impl Connection {
             name: self.lr.my_name.clone(),
             session_id: self.lr.session_id,
         }
+    }
+
+    #[cfg(any(target_os = "macos", windows))]
+    fn should_start_screensaver_on_peer_close(&self) -> bool {
+        if !self.is_authed_remote_conn() || !self.peer_keyboard_enabled() {
+            return false;
+        }
+        // 另一位用户仍在控制桌面时，不遮住对方的画面。
+        !AUTHED_CONNS.lock().unwrap().iter().any(|conn| {
+            conn.conn_type == AuthConnType::Remote && conn.conn_id != self.inner.id()
+        })
     }
 
     fn is_authed_remote_conn(&self) -> bool {

@@ -313,6 +313,18 @@ pub fn session_close(session_id: SessionID) {
         #[cfg(any(target_os = "android", target_os = "ios"))]
         crate::keyboard::release_remote_keys("map");
         session.close_event_stream(session_id);
+        #[cfg(any(target_os = "android", target_os = "ios"))]
+        if session.is_default() {
+            use crate::client::Interface;
+            let key = keys::OPTION_START_SCREENSAVER_ON_CLOSE;
+            let setting = session.get_flutter_option(key.into());
+            if setting == "Y"
+                || (setting.is_empty() && LocalConfig::get_flutter_option(key) == "Y")
+            {
+                session.send(crate::client::Data::CloseWithScreenSaver);
+                return;
+            }
+        }
         session.close();
     }
 }

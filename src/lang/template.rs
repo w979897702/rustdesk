@@ -831,5 +831,6 @@ pub static ref T: std::collections::HashMap<&'static str, &'static str> =
         ("wayland-drm-tip", ""),
         ("login-wayland-drm-tip", ""),
         ("Rotate screen", ""),
+        ("Start remote screen saver when disconnecting", ""),
     ].iter().cloned().collect();
 }

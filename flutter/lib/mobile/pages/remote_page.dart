@@ -1400,6 +1400,24 @@ void showOptions(
             onChanged: (value) => gFFI.canvasModel.setLocked(value == true)));
   }
 
+  if (isMobile && pi.platformAdditions[kStartScreenSaverOnClose] == true) {
+    final sessionId = gFFI.sessionId;
+    final enabled = await bind.sessionGetFlutterOption(
+        sessionId: sessionId, k: kStartScreenSaverOnClose);
+    displayToggles.add(TToggleMenu(
+      child: Text(translate('Start remote screen saver when disconnecting')),
+      value: (enabled == null || enabled.isEmpty)
+          ? bind.getLocalFlutterOption(k: kStartScreenSaverOnClose) == 'Y'
+          : enabled == 'Y',
+      onChanged: gFFI.ffiModel.keyboard && !gFFI.ffiModel.viewOnly
+          ? (value) => bind.sessionSetFlutterOption(
+              sessionId: sessionId,
+              k: kStartScreenSaverOnClose,
+              v: value == true ? 'Y' : 'N')
+          : null,
+    ));
+  }
+
   List<TToggleMenu> privacyModeList = [];
   if ((gFFI.ffiModel.pi.features.privacyMode && gFFI.ffiModel.keyboard) ||
       privacyModeState.isNotEmpty) {
