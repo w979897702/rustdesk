@@ -2297,6 +2297,12 @@ impl Connection {
             self.keyboard = false;
             self.send_permission(Permission::Keyboard, false).await;
         } else if sub_service {
+            #[cfg(all(target_os = "macos", feature = "flutter"))]
+            if self.is_authed_remote_conn() && self.peer_keyboard_enabled() {
+                if let Err(e) = crate::platform::dismiss_privacy_curtain().await {
+                    log::warn!("退出隐私画面失败: {e}");
+                }
+            }
             if !wait_session_id_confirm {
                 self.try_sub_monitor_services();
             }
