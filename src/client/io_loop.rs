@@ -2754,6 +2754,7 @@ impl<T: InvokeUiSession> Remote<T> {
                 self.update_privacy_mode(impl_key, false);
             }
             back_notification::PrivacyModeState::PrvOnSucceeded => {
+                #[cfg(not(any(target_os = "ios", target_os = "android")))]
                 self.handler
                     .msgbox("custom-nocancel", "Privacy mode", "Enter privacy mode", "");
                 self.update_privacy_mode(impl_key, true);
