@@ -1,5 +1,4 @@
 import Cocoa
-import CommonCrypto
 import LocalAuthentication
 
 private final class CurtainWindow: NSWindow {
@@ -9,68 +8,18 @@ private final class CurtainWindow: NSWindow {
 final class PrivacyCurtain: NSObject {
     static let shared = PrivacyCurtain()
     static let requested = CommandLine.arguments.contains("--privacy-curtain")
-    private let credentialKey = "RustDeskPrivacyPasswordVerifier"
     private var windows: [NSWindow] = []
     private let passwordButton = NSButton()
     private var context: LAContext?
+    private var contextStartedAt = Date.distantPast
     private var passwordMode = false
     private var retryAfter = Date.distantPast
     private var passwordRetryAfter = Date.distantPast
-    private var mouseMonitor: Any?
+    private var checkingPassword = false
+    private var localMonitor: Any?
+    private var globalMonitor: Any?
     private let field = NSSecureTextField()
     private let status = NSTextField(labelWithString: "")
-
-    private func verifier(_ password: String, salt: Data) -> Data? {
-        let input = Array(password.utf8)
-        var result = [UInt8](repeating: 0, count: 32)
-        let rc = input.withUnsafeBytes { bytes in
-            salt.withUnsafeBytes { saltBytes in
-                CCKeyDerivationPBKDF(CCPBKDFAlgorithm(kCCPBKDF2),
-                    bytes.bindMemory(to: Int8.self).baseAddress, bytes.count,
-                    saltBytes.bindMemory(to: UInt8.self).baseAddress, salt.count,
-                    CCPseudoRandomAlgorithm(kCCPRFHmacAlgSHA256), 600_000, &result, 32)
-            }
-        }
-        return rc == kCCSuccess ? Data(result) : nil
-    }
-
-    @objc func configurePassword() {
-        let auth = LAContext()
-        auth.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: "设置 RustDesk 本机隐私密码") { ok, _ in
-            DispatchQueue.main.async {
-                guard ok else { return }
-                let alert = NSAlert()
-                alert.messageText = "设置隐私密码"
-                alert.informativeText = "在此 Mac 上输入这个密码即可退出 RustDesk 隐私画面。请至少输入 8 个字符。"
-                let first = NSSecureTextField(), second = NSSecureTextField()
-                first.placeholderString = "新密码"
-                second.placeholderString = "再次输入"
-                let stack = NSStackView(views: [first, second])
-                stack.orientation = .vertical
-                stack.frame.size = NSSize(width: 280, height: 60)
-                for item in [first, second] { item.widthAnchor.constraint(equalToConstant: 275).isActive = true }
-                alert.accessoryView = stack
-                alert.window.initialFirstResponder = first
-                alert.addButton(withTitle: "保存")
-                alert.addButton(withTitle: "取消")
-                while alert.runModal() == .alertFirstButtonReturn {
-                    let password = first.stringValue
-                    guard password.count >= 8, password == second.stringValue else {
-                        alert.informativeText = "两次输入须相同，且至少 8 个字符。"
-                        continue
-                    }
-                    var salt = [UInt8](repeating: 0, count: 16)
-                    guard SecRandomCopyBytes(kSecRandomDefault, 16, &salt) == errSecSuccess,
-                        let digest = self.verifier(password, salt: Data(salt)) else {
-                        alert.informativeText = "生成密码校验值失败，请重试。"
-                        continue
-                    }
-                    UserDefaults.standard.set(Data(salt) + digest, forKey: self.credentialKey)
-                    break
-                }
-            }
-        }
-    }
 
     func show() {
         NSApp.setActivationPolicy(.accessory)
@@ -79,15 +28,54 @@ final class PrivacyCurtain: NSObject {
         FileHandle.standardOutput.write(Data([1]))
         NotificationCenter.default.addObserver(self, selector: #selector(rebuild),
             name: NSApplication.didChangeScreenParametersNotification, object: nil)
-        mouseMonitor = NSEvent.addLocalMonitorForEvents(matching: .mouseMoved) { event in
-            if !self.passwordMode && self.context == nil && Date() >= self.retryAfter,
-                CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: .mouseMoved) < 0.3 {
-                self.requestFingerprint()
-            }
+        let workspace = NSWorkspace.shared.notificationCenter
+        for name in [NSWorkspace.didWakeNotification, NSWorkspace.screensDidWakeNotification] {
+            workspace.addObserver(self, selector: #selector(didWake), name: name, object: nil)
+        }
+        let events: NSEvent.EventTypeMask = [.mouseMoved, .leftMouseDown, .rightMouseDown, .otherMouseDown, .keyDown]
+        globalMonitor = NSEvent.addGlobalMonitorForEvents(matching: events) { self.handleInteraction($0) }
+        localMonitor = NSEvent.addLocalMonitorForEvents(matching: events) { event in
+            self.handleInteraction(event)
             return event
         }
-        NSApp.activate(ignoringOtherApps: true)
         requestFingerprint()
+    }
+
+    private func bringCurtainForward() {
+        NSApp.activate(ignoringOtherApps: true)
+        windows.first?.makeKeyAndOrderFront(nil)
+        if passwordMode { windows.first?.makeFirstResponder(field) }
+    }
+
+    private func handleInteraction(_ event: NSEvent) {
+        guard !passwordMode, Date() >= retryAfter else { return }
+        if [.leftMouseDown, .rightMouseDown, .otherMouseDown].contains(event.type),
+            let window = passwordButton.window, event.window === window,
+            passwordButton.bounds.contains(passwordButton.convert(event.locationInWindow, from: nil)) {
+            return
+        }
+        if event.type == .mouseMoved,
+            CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: .mouseMoved) >= 0.3 {
+            return
+        }
+        if context != nil {
+            guard Date().timeIntervalSince(contextStartedAt) >= 60 else { return }
+            cancelFingerprint()
+        }
+        bringCurtainForward()
+        requestFingerprint()
+    }
+
+    private func cancelFingerprint() {
+        context?.invalidate()
+        context = nil
+    }
+
+    @objc private func didWake() {
+        cancelFingerprint()
+        retryAfter = .distantPast
+        bringCurtainForward()
+        if !passwordMode { requestFingerprint() }
     }
 
     @objc private func rebuild() {
@@ -111,12 +99,12 @@ final class PrivacyCurtain: NSObject {
             if index == 0 {
                 status.textColor = .lightGray
                 stack.addArrangedSubview(status)
-                field.placeholderString = "输入隐私密码后按回车"
+                field.placeholderString = "输入 RustDesk 连接密码后按回车"
                 field.target = self
                 field.action = #selector(submitPassword)
                 stack.addArrangedSubview(field)
                 if field.constraints.isEmpty { field.widthAnchor.constraint(equalToConstant: 240).isActive = true }
-                passwordButton.title = passwordMode ? "返回 Touch ID" : "使用隐私密码"
+                passwordButton.title = passwordMode ? "返回 Touch ID" : "使用连接密码"
                 passwordButton.target = self
                 passwordButton.action = #selector(switchMethod)
                 stack.addArrangedSubview(passwordButton)
@@ -131,19 +119,21 @@ final class PrivacyCurtain: NSObject {
             w.orderFrontRegardless()
             return w
         }
-        windows.first?.makeKey()
         oldWindows.forEach { $0.orderOut(nil) }
+        bringCurtainForward()
     }
 
     private func requestFingerprint() {
         guard context == nil, !passwordMode else { return }
         let auth = LAContext()
         guard auth.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: nil) else {
-            status.stringValue = "Touch ID 暂不可用，可用隐私密码或从远程会话解开。"
+            retryAfter = Date().addingTimeInterval(1)
+            status.stringValue = "Touch ID 暂不可用，可用连接密码或从远程会话解开。"
             return
         }
-        auth.localizedFallbackTitle = "使用隐私密码"
+        auth.localizedFallbackTitle = "使用连接密码"
         context = auth
+        contextStartedAt = Date()
         status.stringValue = "轻触 Touch ID 即可解开"
         auth.evaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, localizedReason: "退出 RustDesk 隐私模式") { ok, error in
             DispatchQueue.main.async {
@@ -152,7 +142,7 @@ final class PrivacyCurtain: NSObject {
                 if ok { NSApp.terminate(nil); return }
                 self.retryAfter = Date().addingTimeInterval(1)
                 if (error as? LAError)?.code == .userFallback { self.usePassword(); return }
-                self.status.stringValue = "移动鼠标可再次使用 Touch ID，也可以输入隐私密码。"
+                self.status.stringValue = "移动鼠标或按键可再次使用 Touch ID，也可以输入连接密码。"
             }
         }
     }
@@ -162,34 +152,51 @@ final class PrivacyCurtain: NSObject {
         passwordMode = false
         field.stringValue = ""
         field.isHidden = true
-        passwordButton.title = "使用隐私密码"
+        passwordButton.title = "使用连接密码"
         requestFingerprint()
     }
 
     @objc private func usePassword() {
         passwordButton.title = "返回 Touch ID"
         passwordMode = true
-        let pending = context
-        context = nil
-        pending?.invalidate()
+        cancelFingerprint()
         field.isHidden = false
-        windows.first?.makeKeyAndOrderFront(nil)
-        windows.first?.makeFirstResponder(field)
-        status.stringValue = UserDefaults.standard.data(forKey: credentialKey) == nil
-            ? "尚未设置隐私密码，可从已授权的远程会话解开。" : "输入这台 Mac 的 RustDesk 隐私密码"
+        bringCurtainForward()
+        status.stringValue = "输入这台 Mac 的 RustDesk 连接密码"
     }
 
     @objc private func submitPassword() {
-        guard Date() >= passwordRetryAfter else { return }
+        guard passwordMode, !checkingPassword, Date() >= passwordRetryAfter else { return }
+        checkingPassword = true
         let password = field.stringValue
         field.stringValue = ""
-        guard let record = UserDefaults.standard.data(forKey: credentialKey), record.count == 48,
-            let digest = verifier(password, salt: Data(record.prefix(16))),
-            digest == record.suffix(32) else {
-            passwordRetryAfter = Date().addingTimeInterval(2)
-            status.stringValue = "未能解开，请稍后重试或从远程会话解开。"
-            return
+        DispatchQueue.global(qos: .userInitiated).async {
+            let valid = Self.checkConnectionPassword(password)
+            DispatchQueue.main.async {
+                self.checkingPassword = false
+                if valid == true { NSApp.terminate(nil); return }
+                self.passwordRetryAfter = Date().addingTimeInterval(2)
+                guard self.passwordMode else { return }
+                self.status.stringValue = valid == nil
+                    ? "无法校验连接密码，可从已授权的远程会话解开。"
+                    : "连接密码错误，请稍后重试。"
+            }
         }
-        NSApp.terminate(nil)
+    }
+
+    private static func checkConnectionPassword(_ password: String) -> Bool? {
+        // 只向父进程的管道写密码，父进程退出后仍须保持遮罩。
+        for fd in [STDIN_FILENO, STDOUT_FILENO] {
+            var info = stat()
+            guard fstat(fd, &info) == 0, (info.st_mode & S_IFMT) == S_IFIFO else { return nil }
+        }
+        guard fcntl(STDOUT_FILENO, F_SETNOSIGPIPE, 1) == 0 else { return nil }
+        let line = Data(password.utf8).base64EncodedString() + "\n"
+        guard fputs(line, stdout) >= 0, fflush(stdout) == 0 else { return nil }
+        switch readLine(strippingNewline: false) {
+        case "1\n": return true
+        case "0\n": return false
+        default: return nil
+        }
     }
 }

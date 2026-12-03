@@ -874,9 +874,123 @@ pub fn run_as_user(arg: Vec<&str>) -> ResultType<Option<std::process::Child>> {
 static PRIVACY_CURTAIN: hbb_common::tokio::sync::Mutex<Option<hbb_common::tokio::process::Child>> =
     hbb_common::tokio::sync::Mutex::const_new(None);
 
+#[cfg(any(feature = "flutter", test))]
+fn curtain_permanent_password_matches(input: &str, storage: &str, salt: &str, preset: bool) -> bool {
+    use hbb_common::{config, sodiumoxide::utils::memcmp};
+
+    if input.is_empty() {
+        return false;
+    }
+    let stored_hash = if preset {
+        if !config::preset_permanent_password_storage_is_usable_for_auth(storage, salt) {
+            return false;
+        }
+        if salt.is_empty() {
+            return memcmp(input.as_bytes(), storage.as_bytes());
+        }
+        config::decode_preset_password_h1_from_storage(storage)
+    } else {
+        if !config::local_permanent_password_storage_is_usable_for_auth(storage, salt) {
+            return false;
+        }
+        config::decode_permanent_password_h1_from_storage(storage)
+    };
+    match stored_hash {
+        Some(hash) => memcmp(&config::compute_permanent_password_h1(input, salt), &hash),
+        None => !preset && memcmp(input.as_bytes(), storage.as_bytes()),
+    }
+}
+
+#[cfg(feature = "flutter")]
+fn curtain_connection_password_matches(input: &str) -> bool {
+    use hbb_common::{config::Config, password_security, sodiumoxide::utils::memcmp};
+
+    if input.is_empty() {
+        return false;
+    }
+    if password_security::temporary_enabled()
+        && memcmp(
+            input.as_bytes(),
+            password_security::temporary_password().as_bytes(),
+        )
+    {
+        return true;
+    }
+    if !password_security::permanent_enabled() {
+        return false;
+    }
+    let (local, salt) = Config::get_local_permanent_password_storage_and_salt();
+    if !local.is_empty() {
+        return curtain_permanent_password_matches(input, &local, &salt, false);
+    }
+    let (preset, salt) = Config::get_preset_password_storage_and_salt();
+    curtain_permanent_password_matches(input, &preset, &salt, true)
+}
+
+#[cfg(feature = "flutter")]
+async fn serve_curtain_password_requests(
+    output: hbb_common::tokio::process::ChildStdout,
+    mut input: hbb_common::tokio::process::ChildStdin,
+) -> std::io::Result<()> {
+    use hbb_common::{
+        base64::{engine::general_purpose::STANDARD, Engine},
+        tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
+    };
+
+    let mut requests = BufReader::new(output).lines();
+    while let Some(line) = requests.next_line().await? {
+        let valid = STANDARD
+            .decode(line)
+            .ok()
+            .and_then(|bytes| String::from_utf8(bytes).ok())
+            .is_some_and(|password| curtain_connection_password_matches(&password));
+        input.write_all(if valid { b"1\n" } else { b"0\n" }).await?;
+        input.flush().await?;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod curtain_password_tests {
+    use super::curtain_permanent_password_matches as matches;
+    use hbb_common::{
+        base64::{engine::general_purpose::STANDARD, Engine},
+        config::compute_permanent_password_h1,
+        password_security::symmetric_crypt,
+    };
+
+    #[test]
+    fn plaintext_connection_password() {
+        for preset in [false, true] {
+            assert!(matches("旧密码", "旧密码", "", preset));
+            assert!(!matches("其他", "旧密码", "", preset));
+            assert!(!matches("", "", "", preset));
+        }
+        assert!(!matches("旧密码", "旧密码", "salt", true));
+    }
+
+    #[test]
+    fn hashed_connection_password() -> Result<(), ()> {
+        let password = "密码\nwith spaces ";
+        let salt = "test-salt";
+        let h1 = compute_permanent_password_h1(password, salt);
+        let preset = format!("00{}", STANDARD.encode(h1));
+        let encrypted = symmetric_crypt(preset.as_bytes(), true)?;
+        let local = format!("01{}", STANDARD.encode(encrypted));
+        for (storage, is_preset) in [(&preset, true), (&local, false)] {
+            assert!(matches(password, storage, salt, is_preset));
+            assert!(!matches(storage, storage, salt, is_preset));
+            assert!(!matches("", storage, salt, is_preset));
+            assert!(!matches(password, storage, "wrong-salt", is_preset));
+        }
+        assert!(!matches(&local, &local, "", false));
+        Ok(())
+    }
+}
+
 #[cfg(feature = "flutter")]
 pub async fn show_privacy_curtain() -> ResultType<()> {
-    use hbb_common::tokio::{io::AsyncReadExt, process::Command, time::timeout};
+    use hbb_common::tokio::{self, io::AsyncReadExt, process::Command, time::timeout};
     let mut process = PRIVACY_CURTAIN.lock().await;
     if let Some(child) = process.as_mut() {
         if child.try_wait()?.is_none() {
@@ -885,13 +999,22 @@ pub async fn show_privacy_curtain() -> ResultType<()> {
     }
     let mut child = Command::new(std::env::current_exe()?)
         .arg("--privacy-curtain")
-        .stdout(std::process::Stdio::piped())
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
         .spawn()?;
     let mut output = child.stdout.take().ok_or_else(|| anyhow!("缺少隐私画面就绪通道"))?;
+    let input = child.stdin.take().ok_or_else(|| anyhow!("缺少隐私画面密码校验通道"))?;
     *process = Some(child);
     let mut ready = [0; 1];
     timeout(std::time::Duration::from_secs(5), output.read_exact(&mut ready)).await??;
     if ready != [1] { bail!("隐私画面未就绪"); }
+    tokio::spawn(async move {
+        if let Err(err) = serve_curtain_password_requests(output, input).await {
+            if err.kind() != std::io::ErrorKind::BrokenPipe {
+                log::warn!("隐私画面密码校验通道关闭: {err}");
+            }
+        }
+    });
     Ok(())
 }
 
