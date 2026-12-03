@@ -340,6 +340,8 @@ pub enum SwitchSidesUuidAction {
 #[derive(Debug, Serialize, Deserialize, Clone)]
 #[serde(tag = "t", content = "c")]
 pub enum Data {
+    #[cfg(all(target_os = "macos", feature = "flutter"))]
+    ShowPrivacyCurtain,
     Login {
         id: i32,
         is_file_transfer: bool,
@@ -852,6 +854,13 @@ impl Drop for CheckIfRestart {
 
 async fn handle(data: Data, stream: &mut Connection) {
     match data {
+        #[cfg(all(target_os = "macos", feature = "flutter"))]
+        Data::ShowPrivacyCurtain => {
+            if let Err(err) = crate::platform::show_privacy_curtain().await {
+                log::warn!("显示隐私画面失败: {err}");
+            }
+            allow_err!(stream.send(&Data::ShowPrivacyCurtain).await);
+        }
         Data::SystemInfo(_) => {
             let info = format!(
                 "log_path: {}, config: {}, username: {}",
@@ -1771,6 +1780,23 @@ async fn get_config_async(name: &str, ms_timeout: u64) -> ResultType<Option<Stri
         }
     }
     return Ok(None);
+}
+
+#[cfg(all(target_os = "macos", feature = "flutter"))]
+pub async fn request_privacy_curtain() -> ResultType<()> {
+    let mut connection = match connect(1_000, "").await {
+        Ok(connection) => connection,
+        Err(err) => {
+            log::debug!("无法连接服务进程，改由本进程显示隐私画面: {err}");
+            return crate::platform::show_privacy_curtain().await;
+        }
+    };
+    connection.send(&Data::ShowPrivacyCurtain).await?;
+    // 隐私画面最多等待五秒就绪，再由服务进程确认收件。
+    if !matches!(connection.next_timeout(6_000).await?, Some(Data::ShowPrivacyCurtain)) {
+        bail!("服务进程未确认隐私画面请求");
+    }
+    Ok(())
 }
 
 pub async fn set_config_async(name: &str, value: String) -> ResultType<()> {

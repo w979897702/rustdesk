@@ -988,6 +988,158 @@ mod curtain_password_tests {
     }
 }
 
+#[cfg(any(feature = "flutter", test))]
+fn is_privacy_curtain_hotkey(keycode: i64, flags: u64, autorepeat: i64) -> bool {
+    use core_graphics::event::CGEventFlags as F;
+    let required = F::CGEventFlagControl | F::CGEventFlagAlternate | F::CGEventFlagCommand;
+    let mask = required | F::CGEventFlagShift;
+    keycode == 35 && autorepeat == 0 && flags & mask.bits() == required.bits()
+}
+
+#[cfg(test)]
+mod curtain_hotkey_tests {
+    use super::is_privacy_curtain_hotkey as matches;
+    use core_graphics::event::CGEventFlags as F;
+
+    #[test]
+    fn curtain_hotkey_matches_only_the_requested_chord() {
+        let flags =
+            (F::CGEventFlagControl | F::CGEventFlagAlternate | F::CGEventFlagCommand).bits();
+        assert!(matches(35, flags, 0));
+        assert!(matches(35, flags | F::CGEventFlagAlphaShift.bits(), 0));
+        assert!(!matches(35, flags | F::CGEventFlagShift.bits(), 0));
+        assert!(!matches(35, flags & !F::CGEventFlagControl.bits(), 0));
+        assert!(!matches(35, flags, 1));
+        assert!(!matches(34, flags, 0));
+    }
+}
+
+#[cfg(feature = "flutter")]
+pub fn start_privacy_curtain_hotkey_listener() {
+    use hbb_common::tokio;
+    use std::{sync::Once, thread};
+
+    static START: Once = Once::new();
+    START.call_once(|| {
+        let (tx, mut rx) = tokio::sync::mpsc::channel::<()>(1);
+        tokio::spawn(async move {
+            while rx.recv().await.is_some() {
+                if let Err(err) = show_privacy_curtain().await {
+                    hbb_common::throttled_log!(
+                        std::time::Duration::from_secs(5),
+                        warn,
+                        "快捷键启动隐私画面失败: {err}"
+                    );
+                }
+            }
+        });
+        if let Err(err) = thread::Builder::new()
+            .name("privacy-curtain-hotkey".into())
+            .spawn(move || run_privacy_curtain_hotkey_tap(tx))
+        {
+            log::warn!("无法启动隐私画面快捷键线程: {err}");
+        }
+    });
+}
+
+#[cfg(feature = "flutter")]
+fn run_privacy_curtain_hotkey_tap(tx: hbb_common::tokio::sync::mpsc::Sender<()>) {
+    use core_foundation::{
+        base::TCFType,
+        mach_port::{CFMachPort, CFMachPortRef},
+        runloop::{kCFRunLoopCommonModes, CFRunLoop},
+    };
+    use core_graphics::event::{
+        CGEventTapLocation, CGEventTapOptions, CGEventTapPlacement, CGEventType, EventField,
+    };
+    use std::ptr;
+
+    type Event = *mut c_void;
+    struct Context {
+        tx: hbb_common::tokio::sync::mpsc::Sender<()>,
+        tap: CFMachPortRef,
+        active: bool,
+    }
+
+    // core-graphics 0.22 的回调返回 None 时会转发原事件，吞键需要直接返回空指针。
+    extern "C" {
+        fn CGEventTapCreate(
+            location: CGEventTapLocation,
+            placement: CGEventTapPlacement,
+            options: CGEventTapOptions,
+            mask: u64,
+            callback: unsafe extern "C" fn(*const c_void, u32, Event, *mut c_void) -> Event,
+            context: *mut c_void,
+        ) -> CFMachPortRef;
+        fn CGEventTapEnable(tap: CFMachPortRef, enable: bool);
+        fn CGEventGetFlags(event: Event) -> u64;
+        fn CGEventGetIntegerValueField(event: Event, field: u32) -> i64;
+    }
+
+    unsafe extern "C" fn callback(
+        _: *const c_void,
+        kind: u32,
+        event: Event,
+        context: *mut c_void,
+    ) -> Event {
+        let context = &*(context as *const Context);
+        if kind == CGEventType::TapDisabledByTimeout as u32
+            || kind == CGEventType::TapDisabledByUserInput as u32
+        {
+            CGEventTapEnable(context.tap, true);
+        } else if kind == CGEventType::KeyDown as u32
+            && is_privacy_curtain_hotkey(
+                CGEventGetIntegerValueField(event, EventField::KEYBOARD_EVENT_KEYCODE),
+                CGEventGetFlags(event),
+                CGEventGetIntegerValueField(event, EventField::KEYBOARD_EVENT_AUTOREPEAT),
+            )
+        {
+            let _ = context.tx.try_send(());
+            if context.active {
+                return ptr::null_mut();
+            }
+        }
+        event
+    }
+
+    // 回调只在本线程的 run loop 中执行，移除事件源后才释放上下文。
+    let mut context = Context {
+        tx,
+        tap: ptr::null_mut(),
+        active: true,
+    };
+    unsafe {
+        for options in [CGEventTapOptions::Default, CGEventTapOptions::ListenOnly] {
+            context.active = matches!(options, CGEventTapOptions::Default);
+            context.tap = CGEventTapCreate(
+                CGEventTapLocation::Session,
+                CGEventTapPlacement::HeadInsertEventTap,
+                options,
+                1 << CGEventType::KeyDown as u32,
+                callback,
+                (&mut context as *mut Context).cast(),
+            );
+            if !context.tap.is_null() {
+                break;
+            }
+        }
+        if context.tap.is_null() {
+            log::warn!("无法监听隐私画面快捷键，请检查辅助功能和输入监控权限");
+            return;
+        }
+        let tap = CFMachPort::wrap_under_create_rule(context.tap);
+        let Ok(source) = tap.create_runloop_source(0) else {
+            log::warn!("无法创建隐私画面快捷键事件源");
+            return;
+        };
+        let run_loop = CFRunLoop::get_current();
+        run_loop.add_source(&source, kCFRunLoopCommonModes);
+        CGEventTapEnable(context.tap, true);
+        CFRunLoop::run_current();
+        run_loop.remove_source(&source, kCFRunLoopCommonModes);
+    }
+}
+
 #[cfg(feature = "flutter")]
 pub async fn show_privacy_curtain() -> ResultType<()> {
     use hbb_common::tokio::{self, io::AsyncReadExt, process::Command, time::timeout};

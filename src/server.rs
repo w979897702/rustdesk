@@ -676,6 +676,8 @@ pub async fn start_server(is_server: bool, no_server: bool) {
     });
 
     if is_server {
+        #[cfg(all(target_os = "macos", feature = "flutter"))]
+        crate::platform::start_privacy_curtain_hotkey_listener();
         #[cfg(windows)]
         if !crate::is_server() {
             if let Err(err) = start_gui_ipc().await {

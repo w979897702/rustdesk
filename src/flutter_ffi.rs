@@ -2881,6 +2881,26 @@ fn verified_update_artifact_for_release_page_url(
 }
 
 pub fn main_set_common(_key: String, _value: String) {
+    #[cfg(all(target_os = "macos", feature = "flutter"))]
+    if _key == "show-privacy-curtain" {
+        use hbb_common::tokio::runtime::{Builder, Runtime};
+        // 本地回退时，密码校验任务需在隐私画面就绪后继续运行。
+        lazy_static::lazy_static! {
+            static ref CURTAIN_RUNTIME: std::io::Result<Runtime> =
+                Builder::new_multi_thread().worker_threads(1).enable_all().build();
+        }
+        match CURTAIN_RUNTIME.as_ref() {
+            Ok(runtime) => {
+                runtime.spawn(async {
+                    if let Err(err) = crate::ipc::request_privacy_curtain().await {
+                        log::warn!("请求隐私画面失败: {err}");
+                    }
+                });
+            }
+            Err(err) => log::warn!("启动隐私画面运行时失败: {err}"),
+        }
+        return;
+    }
     #[cfg(target_os = "windows")]
     if _key == "install-printer" && crate::platform::is_win_10_or_greater() {
         std::thread::spawn(move || {

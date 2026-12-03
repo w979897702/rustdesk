@@ -92,6 +92,22 @@ class _DesktopHomePageState extends State<DesktopHomePage>
       buildTip(context),
       if (!isOutgoingOnly) buildIDBoard(context),
       if (!isOutgoingOnly) buildPasswordBoard(context),
+      if (isMacOS && !isOutgoingOnly)
+        Padding(
+          padding: const EdgeInsets.only(left: 20, right: 16),
+          child: SizedBox(
+            width: double.infinity,
+            child: Tooltip(
+              message: '⌃⌥⌘P',
+              child: OutlinedButton.icon(
+                onPressed: () =>
+                    bind.mainSetCommon(key: 'show-privacy-curtain', value: ''),
+                icon: const Icon(Icons.visibility_off_outlined, size: 16),
+                label: Text(translate('Enter privacy mode')),
+              ),
+            ),
+          ),
+        ),
       FutureBuilder<Widget>(
         future: Future.value(
             Obx(() => buildHelpCards(stateGlobal.updateUrl.value))),
