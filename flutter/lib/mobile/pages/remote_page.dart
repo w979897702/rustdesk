@@ -121,6 +121,7 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
   final FocusNode _mobileFocusNode = FocusNode();
   final FocusNode _physicalFocusNode = FocusNode();
   var _showEdit = false; // use soft keyboard
+  bool _editingMacPassword = false;
 
   Worker? _waylandKeyboardGateWorker;
   bool _waylandKeyboardGateInitialized = false;
@@ -321,6 +322,7 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
       );
 
   void onSoftKeyboardChanged(bool visible) {
+    if (_editingMacPassword) return;
     if (!visible) {
       SystemChrome.setEnabledSystemUIMode(SystemUiMode.manual, overlays: []);
       // [pi.version.isNotEmpty] -> check ready or not, avoid login without soft-keyboard
@@ -641,6 +643,16 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
 
   Widget getBottomAppBar() {
     final ffiModel = Provider.of<FfiModel>(context);
+    final canUnlockMac = isMobile &&
+        !isWebDesktop &&
+        !ffiModel.viewOnly &&
+        ffiModel.keyboard &&
+        ffiModel.pi.platform == kPeerPlatformMacOS;
+    Widget fitActions(Row actions) => canUnlockMac
+        ? Flexible(
+            child: SingleChildScrollView(
+                scrollDirection: Axis.horizontal, child: actions))
+        : actions;
     return BottomAppBar(
       elevation: 10,
       color: MyTheme.accent,
@@ -648,7 +660,7 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
         mainAxisSize: MainAxisSize.max,
         mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: <Widget>[
-          Row(
+          fitActions(Row(
               children: <Widget>[
                     IconButton(
                       color: Colors.white,
@@ -695,6 +707,16 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
                                 onPressed: () => setState(
                                     () => _showGestureHelp = !_showGestureHelp),
                               ),
+                              if (canUnlockMac)
+                                GestureDetector(
+                                  onLongPress: () => _unlockMac(edit: true),
+                                  child: IconButton(
+                                    color: Colors.white,
+                                    icon: Icon(Icons.lock_open,
+                                        semanticLabel: translate('Unlock Mac')),
+                                    onPressed: () => _unlockMac(),
+                                  ),
+                                ),
                             ]) +
                   (isWeb
                       ? []
@@ -724,7 +746,7 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
                         showActions(widget.id);
                       },
                     ),
-                  ]),
+                  ])),
           Obx(() => IconButton(
                 color: Colors.white,
                 icon: Icon(Icons.expand_more),
@@ -737,6 +759,36 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
         ],
       ),
     );
+  }
+
+  Future<void> _unlockMac({bool edit = false}) async {
+    final id = sessionId;
+    final password =
+        await bind.sessionGetOption(sessionId: id, arg: 'os-password') ?? '';
+    if (!mounted || id != sessionId || _editingMacPassword) return;
+    if (edit || password.isEmpty) {
+      _editingMacPassword = true;
+      _timer?.cancel();
+      _iosKeyboardWorkaroundTimer?.cancel();
+      _physicalFocusNode.unfocus();
+      setState(() => _showEdit = false);
+      try {
+        final sent = await showSetOSPassword(
+            id, !edit, gFFI.dialogManager, password, null,
+            defaultAutoLoginIfEmpty: true);
+        if (!sent) return;
+      } finally {
+        _editingMacPassword = false;
+        if (mounted && id == sessionId) {
+          _disableAndroidSoftKeyboard(
+              isKeyboardVisible: keyboardVisibilityController.isVisible);
+          _physicalFocusNode.requestFocus();
+        }
+      }
+    } else {
+      await bind.sessionInputOsPassword(sessionId: id, value: password);
+    }
+    if (mounted && id == sessionId) showToast(translate('Unlocking Mac...'));
   }
 
   bool get showCursorPaint =>

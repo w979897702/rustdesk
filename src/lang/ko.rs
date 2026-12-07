@@ -834,5 +834,8 @@ pub static ref T: std::collections::HashMap<&'static str, &'static str> =
         ("Start remote screen saver when disconnecting", "연결을 끊을 때 원격 컴퓨터의 화면 보호기 시작"),
         ("Show privacy screen on Mac when disconnecting", ""),
         ("Dismiss privacy screen", ""),
+        ("Unlock Mac", ""),
+        ("Unlocking Mac...", ""),
+        ("Log in automatically", ""),
     ].iter().cloned().collect();
 }

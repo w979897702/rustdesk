@@ -854,7 +854,97 @@ pub fn is_locked() -> bool {
 }
 
 pub fn is_logon_screen() -> bool {
-    is_prelogin() || is_locked()
+    is_prelogin()
+        || console_screen_locked().unwrap_or_else(|e| {
+            hbb_common::throttled_log!(
+                std::time::Duration::from_secs(60),
+                warn,
+                "Failed to check the console lock: {}",
+                e
+            );
+            false
+        })
+}
+
+fn console_screen_locked() -> ResultType<bool> {
+    let output = Command::new("/usr/sbin/ioreg")
+        .args(["-a", "-r", "-n", "Root", "-d1"])
+        .output()?;
+    if !output.status.success() {
+        bail!("ioreg exited with {}", output.status);
+    }
+    active_console_is_locked(&output.stdout)
+}
+
+fn active_console_is_locked(xml: &[u8]) -> ResultType<bool> {
+    #[derive(serde::Deserialize)]
+    struct Root {
+        #[serde(rename = "IOConsoleUsers")]
+        users: Vec<ConsoleUser>,
+    }
+    #[derive(serde::Deserialize)]
+    struct ConsoleUser {
+        #[serde(default, rename = "kCGSSessionOnConsoleKey")]
+        on_console: bool,
+        #[serde(default, rename = "CGSSessionScreenIsLocked")]
+        locked: bool,
+    }
+    let roots: Vec<Root> = plist::from_reader_xml(xml)?;
+    // 快速切换用户后，后台会话也可能带有锁屏标记。
+    Ok(roots
+        .into_iter()
+        .flat_map(|root| root.users)
+        .any(|user| user.on_console && user.locked))
+}
+
+pub(crate) async fn wake_for_os_login() {
+    use hbb_common::tokio;
+    use std::time::Duration;
+
+    // caffeinate 持有 5 秒唤醒断言，密码框显示后即可检查锁屏状态。
+    let child = tokio::process::Command::new("/usr/bin/caffeinate")
+        .args(["-u", "-t", "5"])
+        .spawn();
+    tokio::spawn(async move {
+        let status = match child {
+            Ok(mut child) => child.wait().await,
+            Err(e) => Err(e),
+        };
+        match status {
+            Ok(status) if status.success() => {}
+            Ok(status) => hbb_common::throttled_log!(
+                Duration::from_secs(60),
+                warn,
+                "caffeinate exited with {}",
+                status
+            ),
+            Err(e) => hbb_common::throttled_log!(
+                Duration::from_secs(60),
+                warn,
+                "Failed to wake the display: {}",
+                e
+            ),
+        }
+    });
+    tokio::time::sleep(Duration::from_millis(400)).await;
+}
+
+#[cfg(test)]
+mod os_login_tests {
+    use super::active_console_is_locked;
+
+    #[test]
+    fn ignores_locked_background_session() {
+        for locked in [false, true] {
+            let roots = serde_json::json!([{ "IOConsoleUsers": [
+                {"kCGSSessionOnConsoleKey": false, "CGSSessionScreenIsLocked": true},
+                {"kCGSSessionOnConsoleKey": true, "CGSSessionScreenIsLocked": locked}
+            ] }]);
+            let mut xml = Vec::new();
+            plist::to_writer_xml(&mut xml, &roots).unwrap();
+            assert_eq!(active_console_is_locked(&xml).unwrap(), locked);
+        }
+    }
 }
 
 pub fn is_root() -> bool {

@@ -3038,13 +3038,12 @@ impl LoginConfigHandler {
     /// Check if the client should auto login.
     /// Return password if the client should auto login, otherwise return empty string.
     pub fn should_auto_login(&self) -> String {
-        let l = self.lock_after_session_end.v;
-        let a = !self.get_option("auto-login").is_empty();
-        let p = self.get_option("os-password");
-        if !p.is_empty() && l && a {
-            p
+        let lock_setting_allows_login =
+            cfg!(any(target_os = "ios", target_os = "android")) || self.lock_after_session_end.v;
+        if lock_setting_allows_login && !self.get_option("auto-login").is_empty() {
+            self.get_option("os-password")
         } else {
-            "".to_owned()
+            String::new()
         }
     }
 
@@ -4465,22 +4464,78 @@ pub fn auto_login(p: String, pi: &PeerInfo, interface: impl Interface) {
         input_os_password(p, true, interface);
         return;
     }
+    if pi.platform == crate::common::PLATFORM_MACOS {
+        send_os_login(p, &interface);
+        return;
+    }
     std::thread::spawn(move || {
         activate_os(&interface, true);
         std::thread::sleep(Duration::from_millis(1200));
-        let mut msg_out = Message::new();
-        msg_out.set_os_login(OSLogin {
-            password: p,
-            ..Default::default()
-        });
-        interface.send(Data::Message(msg_out));
+        send_os_login(p, &interface);
     });
 }
 
+pub(super) fn send_os_login(password: String, interface: &impl Interface) {
+    let mut msg = Message::new();
+    msg.set_os_login(OSLogin {
+        password,
+        ..Default::default()
+    });
+    interface.send(Data::Message(msg));
+}
+
 /// Windows and macOS peers from the 1.5.1 release handle `os_login`.
-fn is_peer_handling_os_login(pi: &PeerInfo) -> bool {
+pub(super) fn is_peer_handling_os_login(pi: &PeerInfo) -> bool {
     (pi.platform == crate::common::PLATFORM_WINDOWS || pi.platform == crate::common::PLATFORM_MACOS)
         && hbb_common::get_version_number(&pi.version) >= hbb_common::get_version_number("1.5.1")
+}
+
+#[cfg(test)]
+mod os_login_tests {
+    use super::*;
+
+    #[test]
+    fn auto_login_respects_client_settings() {
+        let mut lc = LoginConfigHandler::default();
+        lc.config
+            .options
+            .insert("os-password".into(), "example".into());
+        lc.config.lock_after_session_end.v = false;
+        assert!(lc.should_auto_login().is_empty());
+        lc.config.options.insert("auto-login".into(), "Y".into());
+        if cfg!(any(target_os = "ios", target_os = "android")) {
+            assert_eq!(lc.should_auto_login(), "example");
+        } else {
+            assert!(lc.should_auto_login().is_empty());
+        }
+        lc.config.lock_after_session_end.v = true;
+        assert_eq!(lc.should_auto_login(), "example");
+        lc.config.options.remove("os-password");
+        assert!(lc.should_auto_login().is_empty());
+    }
+
+    #[cfg(feature = "flutter")]
+    #[test]
+    fn mac_unlock_sends_os_login_without_mouse_or_key_events() {
+        let session =
+            crate::ui_session_interface::Session::<crate::flutter::FlutterHandler>::default();
+        let pi = PeerInfo {
+            platform: crate::common::PLATFORM_MACOS.into(),
+            version: "1.5.1".into(),
+            ..Default::default()
+        };
+        session.lc.write().unwrap().peer_info = Some(pi.clone());
+        let (tx, mut rx) = hbb_common::tokio::sync::mpsc::unbounded_channel();
+        *session.sender.write().unwrap() = Some(tx);
+        session.input_os_password("manual".into(), true);
+        auto_login("auto".into(), &pi, session);
+        for expected in ["manual", "auto"] {
+            assert!(matches!(rx.try_recv(), Ok(Data::Message(msg))
+                if matches!(msg.union.as_ref(), Some(message::Union::OsLogin(login))
+                    if login.password == expected)));
+        }
+        assert!(rx.try_recv().is_err());
+    }
 }
 
 #[derive(Copy, Clone)]

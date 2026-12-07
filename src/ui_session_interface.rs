@@ -685,6 +685,15 @@ impl<T: InvokeUiSession> Session<T> {
     }
 
     pub fn input_os_password(&self, pass: String, activate: bool) {
+        if !pass.is_empty()
+            && self.lc.read().unwrap().peer_info.as_ref().is_some_and(|pi| {
+                pi.platform == crate::common::PLATFORM_MACOS
+                    && crate::client::is_peer_handling_os_login(pi)
+            })
+        {
+            crate::client::send_os_login(pass, self);
+            return;
+        }
         input_os_password(pass, activate, self.clone());
     }
 

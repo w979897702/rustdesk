@@ -834,5 +834,8 @@ pub static ref T: std::collections::HashMap<&'static str, &'static str> =
         ("Start remote screen saver when disconnecting", "中斷連線時啟動遠端電腦的螢幕保護程式"),
         ("Show privacy screen on Mac when disconnecting", ""),
         ("Dismiss privacy screen", ""),
+        ("Unlock Mac", "解鎖 Mac"),
+        ("Unlocking Mac...", "正在解鎖 Mac…"),
+        ("Log in automatically", "自動登入"),
     ].iter().cloned().collect();
 }

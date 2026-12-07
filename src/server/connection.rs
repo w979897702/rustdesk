@@ -2561,6 +2561,8 @@ impl Connection {
     // check right before finds the logon or lock screen.
     #[cfg(any(target_os = "windows", target_os = "macos"))]
     async fn type_auto_login_password(&self, password: String) {
+        #[cfg(target_os = "macos")]
+        crate::platform::wake_for_os_login().await;
         // A peer can send this at any rate, hence the throttled logs.
         let at_logon_screen = tokio::task::spawn_blocking(crate::platform::is_logon_screen)
             .await

@@ -1443,39 +1443,31 @@ void showRestartRemoteDevice(PeerInfo pi, String id, SessionID sessionId,
   if (res == true) bind.sessionRestartRemoteDevice(sessionId: sessionId);
 }
 
-showSetOSPassword(
+Future<bool> showSetOSPassword(
   SessionID sessionId,
   bool login,
   OverlayDialogManager dialogManager,
   String? osPassword,
-  Function()? closeCallback,
-) async {
+  Function()? closeCallback, {
+  bool defaultAutoLoginIfEmpty = false,
+}) async {
   final controller = TextEditingController();
   osPassword ??=
       await bind.sessionGetOption(sessionId: sessionId, arg: 'os-password') ??
           '';
-  var autoLogin =
-      await bind.sessionGetOption(sessionId: sessionId, arg: 'auto-login') !=
-          '';
+  var autoLogin = (defaultAutoLoginIfEmpty && osPassword.isEmpty) ||
+      (await bind.sessionGetOption(sessionId: sessionId, arg: 'auto-login') ??
+              '')
+          .isNotEmpty;
   controller.text = osPassword;
-  dialogManager.show((setState, close, context) {
-    closeWithCallback([dynamic]) {
-      close();
+  final confirmed = await dialogManager.show<bool>((setState, close, context) {
+    closeWithCallback([bool? confirmed]) {
+      close(confirmed);
       if (closeCallback != null) closeCallback();
     }
 
     submit() {
-      var text = controller.text.trim();
-      bind.sessionPeerOption(
-          sessionId: sessionId, name: 'os-password', value: text);
-      bind.sessionPeerOption(
-          sessionId: sessionId,
-          name: 'auto-login',
-          value: autoLogin ? 'Y' : '');
-      if (text != '' && login) {
-        bind.sessionInputOsPassword(sessionId: sessionId, value: text);
-      }
-      closeWithCallback();
+      closeWithCallback(true);
     }
 
     return CustomAlertDialog(
@@ -1495,7 +1487,7 @@ showSetOSPassword(
             dense: true,
             controlAffinity: ListTileControlAffinity.leading,
             title: Text(
-              translate('Auto Login'),
+              translate(isMobile ? 'Log in automatically' : 'Auto Login'),
             ),
             value: autoLogin,
             onChanged: (v) {
@@ -1521,7 +1513,18 @@ showSetOSPassword(
       onSubmit: submit,
       onCancel: closeWithCallback,
     );
-  });
+  }, forceGlobal: isMobile);
+  if (confirmed != true) return false;
+  final text = isMobile ? controller.text : controller.text.trim();
+  await bind.sessionPeerOption(
+      sessionId: sessionId, name: 'os-password', value: text);
+  await bind.sessionPeerOption(
+      sessionId: sessionId,
+      name: 'auto-login',
+      value: autoLogin && (text.isNotEmpty || !isMobile) ? 'Y' : '');
+  if (text.isEmpty || !login) return false;
+  await bind.sessionInputOsPassword(sessionId: sessionId, value: text);
+  return true;
 }
 
 Widget buildNoteTextField({
